@@ -1,0 +1,6 @@
+{
+  "name": "PromptShield — Detect. Analyze. Defend.",
+  "description": "AI Security Testing Laboratory for detecting, analyzing, and mitigating prompt injection attempts using a transparent deterministic rule-based engine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
