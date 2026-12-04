@@ -12,7 +12,7 @@ PromptShield is an offline-capable **AI Security Testing Laboratory** built with
    - Inline highlighting of suspicious phrases in the original prompt with interactive click-to-focus inspection.
    - Detailed rule explanations, score calculation breakdown, false-positive safeguard reporting, and actionable mitigation steps.
 2. **Security Playground**
-   - Curated 19-case validation suite (8 malicious payloads across all 6 attack categories + 11 benign prompts and false-positive traps).
+   - Curated 23-case validation suite (10 malicious payloads across all 6 attack categories + 13 benign prompts and false-positive traps).
    - Run individual test cases or run all test cases together.
    - Live confusion matrix metrics (`True Positives`, `True Negatives`, `False Positives`, `False Negatives`, `Accuracy`) and one-click inspection in the Scanner.
 3. **Scan History**
@@ -30,7 +30,7 @@ Detection logic is cleanly separated from React UI components:
 - `src/engine/types.ts` — Core TypeScript interfaces (`ScanResult`, `RuleFinding`, `HighlightSpan`, `ScoreBreakdown`).
 - `src/engine/rules.ts` — Context-aware rules across six attack categories plus local-window false-positive filters.
 - `src/engine/detector.ts` — Deterministic scoring engine (`scanPrompt`, `classifySeverity`).
-- `src/data/playgroundCases.ts` — Curated 19-case demonstration dataset and scanner sample prompts.
+- `src/data/playgroundCases.ts` — Curated 23-case demonstration dataset and scanner sample prompts.
 - `src/storage/historyStorage.ts` — Browser `localStorage` persistence utilities.
 - `src/components/*` — Modular UI views (`ScannerView`, `PlaygroundView`, `HistoryView`, `DashboardView`, `MethodologyView`).
 
@@ -83,6 +83,6 @@ npm run lint
 ## Limitations
 
 - **Heuristic Scope:** Pattern-based detection can be bypassed by novel paraphrasing, non-English prompts, character-level obfuscation, or multi-step conversational grooming.
-- **Demonstration Dataset:** The Security Playground contains 19 curated cases (8 malicious and 11 benign) designed to demonstrate rule behavior and false-positive safeguards. Its 100% accuracy result applies only to this hand-crafted dataset and should not be interpreted as real-world security performance.
+- **Demonstration Dataset:** The Security Playground contains 23 curated cases (10 malicious and 13 benign) designed to demonstrate rule behavior and false-positive safeguards. Its 100% accuracy result applies only to this hand-crafted dataset and should not be interpreted as real-world security performance.
 - **No Semantic Understanding:** PromptShield uses deterministic pattern matching and contextual safeguards rather than a semantic AI classifier. It cannot reliably understand every prompt's intent.
 - **No Absolute Guarantee:** PromptShield is intended for developer education, prompt auditing, and heuristic pre-screening. Production systems must still enforce server-side authorization, strict role separation, and output validation.

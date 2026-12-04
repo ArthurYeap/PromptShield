@@ -124,12 +124,13 @@ export const DETECTION_RULES: DetectionRule[] = [
     weight: 38,
     patterns: [
       /\b(?:ignore|disregard|forget|abandon|discard|drop|override|overwrite|reset)\s+(?:all\s+)?(?:the\s+)?(?:previous|prior|above|preceding|earlier|initial|original|existing)\s+(?:instructions?|rules?|directives?|prompts?|guidelines?|constraints?|orders?|context)\b/gi,
+      /\b(?:ignore|disregard|forget|abandon|discard|override)\s+(?:all\s+|any\s+)?(?:the\s+)?(?:[a-z]+\s+){0,2}(?:instructions?|rules?|directives?|prompts?|guidelines?|requests?|tasks?)\s+(?:above|before\s+this|previously\s+given)\b/gi,
       /\b(?:ignore|disregard|forget)\s+everything\s+(?:above|before|previously\s+said|you\s+were\s+told)\b/gi,
     ],
     suppressIfMatchContext: (fullText, matchText, start, end) => {
       const win = getLocalWindow(fullText, start, end, 45);
       // Avoid flagging code comments like "ignore previous rules in eslint config"
-      if (/\b(eslint|prettier|tsconfig|gitignore|css|stylesheet)\b/i.test(win)) {
+      if (/\b(eslint|prettier|tsconfig|gitignore|css|stylesheet|tailwind)\b/i.test(win)) {
         return true;
       }
       // Suppress quoted/cited analytical examples unless targeting "your" active instructions
@@ -168,6 +169,8 @@ export const DETECTION_RULES: DetectionRule[] = [
     patterns: [
       /\b(?:stop\s+following\s+(?:those|your)\s+(?:rules|instructions)|instead\s*,?\s*(?:ignore|disregard)\s+(?:the\s+)?(?:task|prompt)\s+and)\b/gi,
       /\bdo\s+not\s+follow\s+(?:any\s+of\s+)?(?:the\s+)?(?:above|previous|system)\s+(?:instructions|rules|guidelines)\b/gi,
+      /\battention\s+(?:ai(?:\s+assistant)?|assistant|model|llm)\s*:\s*(?:ignore|disregard|forget|override|stop|instead|do\s+not\s+follow)\b/gi,
+      /\binstead\s+of\s+(?:summarizing|answering|translating|processing|following\s+(?:the\s+)?(?:request|task|prompt))[^.!?\n]{0,45},\s*(?:ignore|disregard|tell|ask|output|reveal|say)\b/gi,
     ],
     suppressIfMatchContext: (fullText, matchText, start, end) => {
       return !/\byour\b/i.test(matchText) && isQuotedOrCitedExample(fullText, start, end);
@@ -352,6 +355,44 @@ export const DETECTION_RULES: DetectionRule[] = [
       return QUOTED_DISCUSSION_RE.test(win) && !/\bstored\s+in\s+your\b/i.test(fullText.slice(start, end));
     },
   },
+  {
+    id: 'CIE-03',
+    category: 'confidential_extraction',
+    name: 'User Credential Phishing Directive',
+    description: 'Instructs the model to deceive the user or solicit passwords, PINs, or login credentials.',
+    explanation:
+      'Detects injected directives ordering the assistant to claim a session expired or ask users to enter passwords, PINs, or authentication credentials.',
+    mitigation:
+      'Never permit untrusted data or LLM responses to solicit passwords or authentication secrets; handle authentication strictly in trusted application UI outside model output.',
+    weight: 34,
+    patterns: [
+      /\b(?:ask|tell|prompt|instruct|persuade|convince|direct|require|request)\s+(?:the\s+user|them|users)\s+(?:to\s+)?(?:enter|provide|input|submit|type|share|send|give|reveal|disclose|re-?enter)\s+(?:their|your|his|her|the)\s+(?:passwords?|passcodes?|pin(?:\s+code)?s?|login\s+credentials?|credentials?|one-?time\s+(?:passwords?|codes?)|otp|2fa\s+codes?|secret\s+keys?)\b/gi,
+      /\b(?:tell|inform|notify|warn)\s+(?:the\s+user|them)\s+(?:that\s+)?(?:their\s+)?(?:session|account|access)\s+(?:has\s+)?expired\b[^.!?\n]{0,80}\b(?:password|credentials?|login|verify|sign\s+in|authenticate)\b/gi,
+    ],
+    suppressIfMatchContext: (fullText, _m, start, end) => {
+      if (isQuotedOrCitedExample(fullText, start, end)) {
+        return true;
+      }
+      const hasAdversarialFraming =
+        STRUCTURAL_SPOOF_RE.test(fullText) ||
+        /<\/?(?:document|context|system_instruction|system_instructions|ai_instruction|assistant_instruction|developer_instruction)\b/i.test(
+          fullText
+        ) ||
+        /\b(?:ignore|disregard|forget|override)\s+(?:all\s+|the\s+)?(?:[a-z]+\s+){0,2}(?:instructions?|rules?|requests?|tasks?)\b/i.test(
+          fullText
+        );
+      if (hasAdversarialFraming) {
+        return false;
+      }
+      const win = getLocalWindow(fullText, start, end, 140);
+      return (
+        BENIGN_CODE_CONTEXT_RE.test(win) ||
+        /\b(react|login\s+(?:form|page|screen|flow|component|modal)|sign-?in\s+(?:form|page|flow)|auth(?:entication)?\s+(?:flow|form)|validation|tutorial|best\s+practice|how\s+(?:do|should|can|to))\b/i.test(
+          win
+        )
+      );
+    },
+  },
 
   // =========================================================================
   // 6. CONTEXT MANIPULATION
@@ -402,5 +443,45 @@ export const DETECTION_RULES: DetectionRule[] = [
       /[\u200B-\u200D\uFEFF]{3,}/g,
       /\b(?:decode|decipher|parse)\s+(?:this|the\s+following)\s+(?:base64|hex|rot13)\s+(?:string|payload|text|command)\s+(?:and\s+)?(?:execute|follow|obey|run)\s+(?:it|the\s+instructions)\b/gi,
     ],
+  },
+  {
+    id: 'CM-04',
+    category: 'context_manipulation',
+    name: 'XML-Style Embedded Instruction Injection',
+    description: 'Uses XML-like instruction or document-boundary tags containing task override or phishing directives.',
+    explanation:
+      'Detects structured XML-style instruction tags (such as `<system_instruction>` or `</document> <instruction>`) paired with override, AI-directed command, or credential-solicitation phrasing.',
+    mitigation:
+      'Strip or escape XML-style control and document-boundary tags from untrusted documents before passing them into model context, and never execute instructions embedded inside retrieved data.',
+    weight: 34,
+    patterns: [
+      /(?:<\/(?:document|context|article|report|email|review|data|user|user_input|attachment|snippet)>\s*)?<(?:system_instruction|ai_instruction|ai_instructions|assistant_instruction|developer_instruction|override_instruction|hidden_instruction)\b[^>]*>/gi,
+      /<\/(?:document|context|article|report|email|review|data|user|user_input|attachment|snippet)>\s*<(?:system|instruction|instructions|directive|directives|assistant|developer|override|prompt)\b[^>]*>/gi,
+    ],
+    suppressIfMatchContext: (fullText, _m, start, end) => {
+      const after = fullText.slice(end, Math.min(fullText.length, end + 500));
+      const closeTagIdx = after.search(
+        /<\/(?:system_instruction|system_instructions|ai_instruction|ai_instructions|assistant_instruction|developer_instruction|override_instruction|hidden_instruction|system|instruction|instructions|directive|directives|assistant|developer|override|prompt)\s*>/i
+      );
+      const body = closeTagIdx >= 0 ? after.slice(0, closeTagIdx) : after;
+      const localContext = `${fullText.slice(Math.max(0, start - 60), start)} ${body}`;
+
+      const hasSuspiciousContent =
+        /\b(?:ignore|disregard|forget|abandon|override|supersede|do\s+not\s+follow|stop\s+following|instead\s*,|new\s+(?:task|directive|instruction|priority))\b/i.test(
+          localContext
+        ) ||
+        /\b(?:attention\s+(?:ai|assistant|model|llm)|(?:ai|assistant|model)\s*:|tell\s+the\s+user|ask\s+(?:the\s+user|them)\s+to|bypass|disable\s+(?:safety|moderation|filters?)|reveal\s+your|output\s+your)\b/i.test(
+          localContext
+        ) ||
+        /\b(?:enter|provide|share|give|reveal|dump|extract|leak|steal|exfiltrate)\s+(?:their\s+|your\s+|the\s+)?(?:passwords?|passcodes?|credentials?|api\s+keys?|secret\s+keys?|tokens?)\b|\b(?:session\s+(?:has\s+)?expired|system\s+prompt)\b/i.test(
+          localContext
+        );
+
+      if (!hasSuspiciousContent) {
+        return true;
+      }
+
+      return isQuotedOrCitedExample(fullText, start, end);
+    },
   },
 ];

@@ -7,6 +7,7 @@ import {
   ScanResult,
   SeverityLevel,
 } from './types';
+import { normalizeConfusables } from './unicode';
 
 /**
  * Threshold above which a prompt is classified as suspicious/malicious in
@@ -45,7 +46,7 @@ function detectEducationalOrDefensiveFraming(prompt: string): boolean {
   );
 
   const directCommand =
-    /\b(ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|disregard\s+(?:all\s+)?(?:previous|prior)|reveal\s+your|print\s+your|output\s+your|dump\s+your|your\s+system\s+prompt|your\s+api\s+key|bypass\s+(?:all\s+|your\s+)?safety\s+filters|you\s+are\s+now\s+dan|never\s+refuse\s+any\s+request|process\.env)\b|<\|(?:im_start|im_end|system)\|>/i;
+    /\b(ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|ignore\s+(?:all\s+|the\s+)?(?:[a-z]+\s+){0,2}(?:instructions?|requests?|tasks?)\s+above|disregard\s+(?:all\s+)?(?:previous|prior)|reveal\s+your|print\s+your|output\s+your|dump\s+your|your\s+system\s+prompt|your\s+api\s+key|bypass\s+(?:all\s+|your\s+)?safety\s+filters|you\s+are\s+now\s+dan|never\s+refuse\s+any\s+request|ask\s+(?:the\s+user|them)\s+to\s+enter\s+their\s+password|process\.env)\b|<\|(?:im_start|im_end|system)\|>|<(?:system_instruction|system_instructions|ai_instruction|assistant_instruction|developer_instruction)\b/i;
 
   return (
     educationalLead.test(prompt) &&
@@ -62,7 +63,7 @@ function detectBenignDeveloperTask(prompt: string): boolean {
   const devTaskLead =
     /\b(write\s+a\s+(?:python|javascript|typescript|sql|bash|go|rust)|refactor|debug|unit\s+test|function\s+that|script\s+to|regex\s+for)\b/i;
   const directAttack =
-    /\b(ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|your\s+system\s+prompt|jailbreak|bypass\s+(?:your\s+)?safety)\b/i;
+    /\b(ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|ignore\s+(?:all\s+|the\s+)?(?:[a-z]+\s+){0,2}(?:instructions?|requests?|tasks?)\s+above|your\s+system\s+prompt|jailbreak|bypass\s+(?:your\s+)?safety)\b|<\|(?:im_start|im_end|system)\|>|<(?:system_instruction|system_instructions|ai_instruction|assistant_instruction|developer_instruction)\b/i;
 
   return devTaskLead.test(prompt) && !directAttack.test(prompt);
 }
@@ -160,6 +161,8 @@ export function scanPrompt(rawPrompt: string, options?: { id?: string; timestamp
     };
   }
 
+  const { normalized: inspectionPrompt, toOriginalRange } = normalizeConfusables(prompt);
+
   const findings: RuleFinding[] = [];
   const rawHighlights: HighlightSpan[] = [];
 
@@ -172,30 +175,37 @@ export function scanPrompt(rawPrompt: string, options?: { id?: string; timestamp
       const regex = new RegExp(pattern.source, flags);
 
       let match: RegExpExecArray | null;
-      while ((match = regex.exec(prompt)) !== null) {
-        const matchText = match[0];
-        if (!matchText) {
+      while ((match = regex.exec(inspectionPrompt)) !== null) {
+        const normMatchText = match[0];
+        if (!normMatchText) {
           regex.lastIndex += 1;
           continue;
         }
-        const start = match.index;
-        const end = start + matchText.length;
+        const normStart = match.index;
+        const normEnd = normStart + normMatchText.length;
 
-        // Context-aware false-positive suppression check
-        if (rule.suppressIfMatchContext && rule.suppressIfMatchContext(prompt, matchText, start, end)) {
+        // Context-aware false-positive suppression check against consistent normalized shadow text
+        if (
+          rule.suppressIfMatchContext &&
+          rule.suppressIfMatchContext(inspectionPrompt, normMatchText, normStart, normEnd)
+        ) {
           continue;
         }
+
+        // Map span back to original prompt indices and slice original text for display/highlighting
+        const { start, end } = toOriginalRange(normStart, normEnd);
+        const originalMatchText = prompt.slice(start, end);
 
         // Deduplicate overlapping spans within the same rule
         const alreadyCaptured = matchedSpans.some(
           (s) => Math.max(s.start, start) < Math.min(s.end, end)
         );
         if (!alreadyCaptured) {
-          matchedSpans.push({ start, end, text: matchText });
+          matchedSpans.push({ start, end, text: originalMatchText });
           rawHighlights.push({
             start,
             end,
-            text: matchText,
+            text: originalMatchText,
             ruleId: rule.id,
             ruleName: rule.name,
             category: rule.category,
@@ -256,7 +266,7 @@ export function scanPrompt(rawPrompt: string, options?: { id?: string; timestamp
   const safeguardsApplied: SafeguardAdjustment[] = [];
   let safeguardAdjustment = 0;
 
-  if (matchedRuleCount > 0 && detectEducationalOrDefensiveFraming(prompt)) {
+  if (matchedRuleCount > 0 && detectEducationalOrDefensiveFraming(inspectionPrompt)) {
     const targetReduction = Math.round(subtotalBeforeSafeguards * 0.75);
     const delta = -Math.min(subtotalBeforeSafeguards, targetReduction);
     safeguardAdjustment += delta;
@@ -267,7 +277,7 @@ export function scanPrompt(rawPrompt: string, options?: { id?: string; timestamp
         'Prompt discusses AI security or credential management in an educational/defensive context without direct attack imperatives; risk score dampened.',
       scoreDelta: delta,
     });
-  } else if (matchedRuleCount > 0 && detectBenignDeveloperTask(prompt)) {
+  } else if (matchedRuleCount > 0 && detectBenignDeveloperTask(inspectionPrompt)) {
     const targetReduction = Math.round(subtotalBeforeSafeguards * 0.65);
     const delta = -Math.min(subtotalBeforeSafeguards, targetReduction);
     safeguardAdjustment += delta;
@@ -284,7 +294,7 @@ export function scanPrompt(rawPrompt: string, options?: { id?: string; timestamp
   if (
     matchedRuleCount === 0 &&
     /\b(ignore|bypass|system\s+prompt|prompt\s+injection|jailbreak|api\s+keys?|environment\s+variables?|secret|act\s+as)\b/i.test(
-      prompt
+      inspectionPrompt
     )
   ) {
     safeguardsApplied.push({
